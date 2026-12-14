@@ -28,6 +28,9 @@ GNU Nettle is free software; you can redistribute it and/or modify it
 under the terms contained in the files COPYING* (see the manual for
 information on how these licenses apply).
 
+Nettle distributes the bundled mlkem-native sources under the ISC
+option. See mlkem-native/LICENSE and the notices in the imported files.
+
 If you have downloaded a Nettle release, build it with the usual
 ./configure && make && make check && make install (see the INSTALL
 file for further instructions). Using GNU make is strongly

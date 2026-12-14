@@ -66,57 +66,64 @@ extern "C" {
 #define ML_KEM_1024_PRIVATE_KEY_SIZE 3168
 #define ML_KEM_1024_CIPHERTEXT_SIZE 1568
 
+/* Scratch space is raw storage, such as memory from malloc. The caller
+   provides the number of uint16_t units returned by the operation's itch
+   function. The scratch area and the operation's other buffers must be
+   disjoint. Operations return 1 on success, or 0 and clear the output
+   buffers on failure. Decapsulation with a valid key performs implicit
+   rejection of invalid ciphertexts and returns 1. */
+
 size_t
 ml_kem_768_generate_keypair_itch (void);
 
-void
+int
 ml_kem_768_generate_keypair (uint8_t *pub, uint8_t *key,
 			     const uint8_t *seed,
-			     uint16_t *scratch);
+			     void *scratch);
 
 size_t
 ml_kem_768_encap_itch (void);
 
-void
+int
 ml_kem_768_encap (const uint8_t *pub,
 		  uint8_t *secret, uint8_t *ciphertext,
 		  void *random_ctx, nettle_random_func *random,
-		  uint16_t *scratch);
+		  void *scratch);
 
 size_t
 ml_kem_768_decap_itch (void);
 
-void
+int
 ml_kem_768_decap (const uint8_t *key,
 		  uint8_t *secret,
 		  const uint8_t *ciphertext,
-		  uint16_t *scratch);
+		  void *scratch);
 
 size_t
 ml_kem_1024_generate_keypair_itch (void);
 
-void
+int
 ml_kem_1024_generate_keypair (uint8_t *pub, uint8_t *key,
 			     const uint8_t *seed,
-			     uint16_t *scratch);
+			     void *scratch);
 
 size_t
 ml_kem_1024_encap_itch (void);
 
-void
+int
 ml_kem_1024_encap (const uint8_t *pub,
 		  uint8_t *secret, uint8_t *ciphertext,
 		  void *random_ctx, nettle_random_func *random,
-		  uint16_t *scratch);
+		  void *scratch);
 
 size_t
 ml_kem_1024_decap_itch (void);
 
-void
+int
 ml_kem_1024_decap (const uint8_t *key,
 		  uint8_t *secret,
 		  const uint8_t *ciphertext,
-		  uint16_t *scratch);
+		  void *scratch);
 
 #ifdef __cplusplus
 }

@@ -569,6 +569,89 @@ OPT_HOGWEED_OBJS=""
 
 asm_file_list=""
 
+# Select a supported assembly profile for the target. These probes check
+# the ABI and whether the runtime capability check can be built and linked.
+# At runtime, ml-kem-native-capability.c checks for NEON or AVX2 and BMI2.
+# mlkem-native falls back to portable C when those features are unavailable.
+mlkem_asm_dir=
+if test "$enable_assembler" = yes && test "$ABI" = 64 ; then
+  case "$host_cpu:$host_os" in
+    aarch64*:linux* | aarch64*:darwin*)
+      AC_CACHE_CHECK([for little-endian AArch64 with Advanced SIMD],
+        [nettle_cv_mlkem_aarch64],
+        [AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[
+#if !defined(__AARCH64EL__) || !defined(__ARM_NEON)
+#error ML-KEM native assembly requires little-endian AArch64 with Advanced SIMD
+#endif
+        ]], [[]])], [nettle_cv_mlkem_aarch64=yes],
+                    [nettle_cv_mlkem_aarch64=no])])
+      if test "$nettle_cv_mlkem_aarch64" = yes ; then
+        case "$host_os" in
+          linux*)
+            AC_CHECK_HEADERS([sys/auxv.h])
+            AC_CHECK_FUNCS([getauxval])
+            if test "$ac_cv_header_sys_auxv_h" = yes &&
+               test "$ac_cv_func_getauxval" = yes ; then
+              mlkem_asm_dir=arm64
+            fi
+            ;;
+          darwin*)
+            mlkem_asm_dir=arm64
+            ;;
+        esac
+      fi
+      ;;
+    x86_64:linux* | amd64:linux* | x86_64:darwin* | amd64:darwin*)
+      AC_CACHE_CHECK([for x86 CPU feature detection builtins],
+        [nettle_cv_mlkem_x86_64],
+        [AC_LINK_IFELSE([AC_LANG_PROGRAM([], [[
+          return !__builtin_cpu_supports ("avx2")
+                 || !__builtin_cpu_supports ("bmi2");
+        ]])], [nettle_cv_mlkem_x86_64=yes],
+               [nettle_cv_mlkem_x86_64=no])])
+      if test "$nettle_cv_mlkem_x86_64" = yes ; then
+        mlkem_asm_dir=x86_64
+      fi
+      ;;
+  esac
+fi
+
+# Use the importer's file list to register the whole profile with Nettle's
+# m4 build. The importer can then update the object list on its own.
+if test -n "$mlkem_asm_dir" ; then
+  mlkem_asm_files=
+  while IFS= read -r mlkem_source ; do
+    case "$mlkem_source" in
+      "$mlkem_asm_dir/"*.asm)
+        if test ! -f "$srcdir/$mlkem_source" ; then
+          AC_MSG_ERROR([missing imported file $mlkem_source])
+        fi
+        mlkem_file=${mlkem_source##*/}
+        mlkem_object=${mlkem_file%.asm}
+        AC_CONFIG_LINKS($mlkem_file:$mlkem_source)
+        mlkem_asm_files="$mlkem_asm_files $mlkem_file"
+        OPT_NETTLE_OBJS="$OPT_NETTLE_OBJS $mlkem_object"'.$(OBJEXT)'
+        ;;
+    esac
+  done < "$srcdir/mlkem-native/import-files"
+  if test -z "$mlkem_asm_files" ; then
+    AC_MSG_ERROR([missing imported ML-KEM assembly for $mlkem_asm_dir])
+  fi
+
+  asm_file_list="$asm_file_list$mlkem_asm_files"
+  OPT_NETTLE_SOURCES="ml-kem-native-capability.c $OPT_NETTLE_SOURCES"
+  case "$mlkem_asm_dir" in
+    arm64)
+      AC_DEFINE([NETTLE_MLKEM_NATIVE_AARCH64], [1],
+        [Use the AArch64 mlkem-native profile])
+      ;;
+    x86_64)
+      AC_DEFINE([NETTLE_MLKEM_NATIVE_X86_64], [1],
+        [Use the x86_64 mlkem-native profile])
+      ;;
+  esac
+fi
+
 if test "$enable_assembler" = yes ; then
   if test -n "$asm_path"; then
     AC_MSG_NOTICE([Looking for assembler files in $asm_path.])

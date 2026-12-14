@@ -6039,9 +6039,14 @@ Nettle defines ML-KEM in @file{<nettle/ml-kem.h>}, which supports two
 variants of the algorithm: ML-KEM-768 and ML-KEM-1024.
 
 The ML-KEM operations need several KiB of scratch space, which must be
-provided by the caller, as an argument @code{uint16_t *@var{scratch}}.
+provided by the caller as raw storage (e.g. from @code{malloc}) via
+@code{void *@var{scratch}}.
 The required size of the scratch buffer, in units of @code{uint16_t}, is
-returned by the corresponding @code{_itch} function.
+returned by the corresponding @code{_itch} function. The scratch area
+and the operation's other buffers must be disjoint.
+
+The operations return 1 on success. On failure they clear the output
+buffers and return 0.
 
 @defvr Constant ML_KEM_768_PRIVATE_KEY_SIZE
 The size (2400 bytes) of the ML-KEM-768 secret key.
@@ -6076,8 +6081,8 @@ The size (64 bytes) of the ML-KEM secret seed to be expanded to a
 secret key.
 @end defvr
 
-@deftypefun void ml_kem_768_generate_keypair (uint8_t *@var{pub}, uint8_t *@var{key}, const uint8_t *@var{seed}, uint16_t *@var{scratch})
-@deftypefunx void ml_kem_1024_generate_keypair (uint8_t *@var{pub}, uint8_t *@var{key}, const uint8_t *@var{seed}, uint16_t *@var{scratch})
+@deftypefun int ml_kem_768_generate_keypair (uint8_t *@var{pub}, uint8_t *@var{key}, const uint8_t *@var{seed}, void *@var{scratch})
+@deftypefunx int ml_kem_1024_generate_keypair (uint8_t *@var{pub}, uint8_t *@var{key}, const uint8_t *@var{seed}, void *@var{scratch})
 Generate an ML-KEM public key @var{pub} and private key @var{key} from
 the given @var{seed} of length @code{ML_KEM_SEED_SIZE}. The
 @var{scratch} buffer must be allocated by the caller, with scratch need
@@ -6090,13 +6095,16 @@ Compute the size of the scratch buffer @var{scratch} for generating an
 ML-KEM key pair.
 @end deftypefun
 
-@deftypefun void ml_kem_768_encap (const uint8_t *@var{pub}, uint8_t *@var{secret}, uint8_t *@var{ciphertext}, void *@var{random_ctx}, nettle_random_func *@var{random}, uint16_t *@var{scratch})
-@deftypefunx void ml_kem_1024_encap (const uint8_t *@var{pub}, uint8_t *@var{secret}, uint8_t *@var{ciphertext}, void *@var{random_ctx}, nettle_random_func *@var{random}, uint16_t *@var{scratch})
+@deftypefun int ml_kem_768_encap (const uint8_t *@var{pub}, uint8_t *@var{secret}, uint8_t *@var{ciphertext}, void *@var{random_ctx}, nettle_random_func *@var{random}, void *@var{scratch})
+@deftypefunx int ml_kem_1024_encap (const uint8_t *@var{pub}, uint8_t *@var{secret}, uint8_t *@var{ciphertext}, void *@var{random_ctx}, nettle_random_func *@var{random}, void *@var{scratch})
 Generate a session key @var{secret} and encapsulate it into ciphertext
 @var{ciphertext} for the recipient with public-key @var{pub}, using
 randomness-generator @var{random} with context @var{random_ctx}. The
 @var{scratch} buffer must be allocated by the caller, with scratch need
 determined by the corresponding itch function, below.
+
+Encapsulation makes one 32-byte request to @var{random}. A public key
+that fails the FIPS 203 modulus check causes a return value of 0.
 @end deftypefun
 
 @deftypefun size_t ml_kem_768_encap_itch (void)
@@ -6104,12 +6112,16 @@ determined by the corresponding itch function, below.
 Compute the size of the scratch buffer @var{scratch} for ML-KEM encapsulation.
 @end deftypefun
 
-@deftypefun void ml_kem_768_decap (const uint8_t *@var{key}, uint8_t *@var{secret}, const uint8_t *@var{ciphertext}, uint16_t *@var{scratch})
-@deftypefunx void ml_kem_1024_decap (const uint8_t *@var{key}, uint8_t *@var{secret}, const uint8_t *@var{ciphertext}, uint16_t *@var{scratch})
+@deftypefun int ml_kem_768_decap (const uint8_t *@var{key}, uint8_t *@var{secret}, const uint8_t *@var{ciphertext}, void *@var{scratch})
+@deftypefunx int ml_kem_1024_decap (const uint8_t *@var{key}, uint8_t *@var{secret}, const uint8_t *@var{ciphertext}, void *@var{scratch})
 Decapsulate session key @var{secret} from ciphertext @var{ciphertext}
 using the private key @var{key}. The @var{scratch} buffer must be
 allocated by the caller, with scratch need determined by the
 corresponding itch function, below.
+
+Failure of the FIPS 203 private-key hash check causes a return value of
+0. With a valid private key, an invalid ciphertext produces the
+implicit-rejection secret and the function returns 1.
 @end deftypefun
 
 @deftypefun size_t ml_kem_768_decap_itch (void)

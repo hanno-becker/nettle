@@ -33,28 +33,27 @@
 #include "testutils.h"
 
 #include "knuth-lfib.h"
-#include "ml-kem-internal.h"
+#include "ml-kem.h"
 
 struct ml_kem_alg {
   size_t public_key_size;
   size_t private_key_size;
   size_t ciphertext_size;
-  size_t inner_private_key_size;
 
   size_t (*generate_itch)(void);
-  void (*generate)(uint8_t *pub, uint8_t *key,
+  int (*generate)(uint8_t *pub, uint8_t *key,
 		   const uint8_t *seed,
-		   uint16_t *scratch);
+		   void *scratch);
   size_t (*encap_itch)(void);
-  void (*encap)(const uint8_t *pub,
+  int (*encap)(const uint8_t *pub,
 		uint8_t *secret, uint8_t *ciphertext,
 		void *random_ctx, nettle_random_func *random,
-		uint16_t *scratch);
+		void *scratch);
   size_t (*decap_itch)(void);
-  void (*decap)(const uint8_t *key,
+  int (*decap)(const uint8_t *key,
 		uint8_t *secret,
 		const uint8_t *ciphertext,
-		uint16_t *scratch);
+		void *scratch);
 };
 
 static const struct ml_kem_alg
@@ -62,7 +61,6 @@ ml_kem_768 = {
   ML_KEM_768_PUBLIC_KEY_SIZE,
   ML_KEM_768_PRIVATE_KEY_SIZE,
   ML_KEM_768_CIPHERTEXT_SIZE,
-  ML_KEM_768_INNER_PRIVATE_KEY_SIZE,
   ml_kem_768_generate_keypair_itch,
   ml_kem_768_generate_keypair,
   ml_kem_768_encap_itch,
@@ -76,7 +74,6 @@ ml_kem_1024 = {
   ML_KEM_1024_PUBLIC_KEY_SIZE,
   ML_KEM_1024_PRIVATE_KEY_SIZE,
   ML_KEM_1024_CIPHERTEXT_SIZE,
-  ML_KEM_1024_INNER_PRIVATE_KEY_SIZE,
   ml_kem_1024_generate_keypair_itch,
   ml_kem_1024_generate_keypair,
   ml_kem_1024_encap_itch,
@@ -85,11 +82,19 @@ ml_kem_1024 = {
   ml_kem_1024_decap,
 };
 
-static void
-random_from_seed (struct tstring *seed, size_t n, uint8_t *dst)
+struct seed_rng
 {
-  ASSERT (n <= seed->length);
-  memcpy (dst, seed->data, n);
+  const struct tstring *seed;
+  unsigned calls;
+};
+
+static void
+random_from_seed (void *ctx, size_t n, uint8_t *dst)
+{
+  struct seed_rng *rng = ctx;
+  ASSERT (rng->calls++ == 0);
+  ASSERT (n == rng->seed->length);
+  memcpy (dst, rng->seed->data, n);
 }
 
 static void
@@ -110,7 +115,11 @@ test_ml_kem_generate_keypair (const struct ml_kem_alg *alg,
   key = xalloc (alg->private_key_size);
   scratch = xalloc (alg->generate_itch () * sizeof(uint16_t));
 
-  alg->generate (pub, key, seed->data, scratch);
+  mark_bytes_undefined (seed->length, seed->data);
+  ASSERT (alg->generate (pub, key, seed->data, scratch));
+  mark_bytes_defined (seed->length, seed->data);
+  mark_bytes_defined (pk->length, pub);
+  mark_bytes_defined (sk->length, key);
 
   ASSERT (MEMEQ (pk->length, pk->data, pub));
   ASSERT (MEMEQ (sk->length, sk->data, key));
@@ -129,6 +138,7 @@ test_ml_kem_encap (const struct ml_kem_alg *alg,
   uint8_t *ciphertext2;
   uint8_t secret2[32];
   uint16_t *scratch;
+  struct seed_rng rng = { seed, 0 };
 
   ASSERT (pk->length == alg->public_key_size);
   ASSERT (seed->length == 32);
@@ -140,10 +150,12 @@ test_ml_kem_encap (const struct ml_kem_alg *alg,
 
   mark_bytes_undefined (seed->length, seed->data);
 
-  alg->encap (pk->data, secret2, ciphertext2,
-	      (void *)seed, (nettle_random_func *)random_from_seed,
-	      scratch);
+  ASSERT (alg->encap (pk->data, secret2, ciphertext2,
+		     &rng, random_from_seed,
+		     scratch));
+  ASSERT (rng.calls == 1);
 
+  mark_bytes_defined (seed->length, seed->data);
   mark_bytes_defined (alg->ciphertext_size, ciphertext2);
   mark_bytes_defined (sizeof(secret2), secret2);
 
@@ -168,10 +180,11 @@ test_ml_kem_decap (const struct ml_kem_alg *alg,
 
   scratch = xalloc (alg->decap_itch () * sizeof(uint16_t));
 
-  mark_bytes_undefined (alg->inner_private_key_size, sk);
+  mark_bytes_undefined (alg->private_key_size, sk);
 
-  alg->decap (sk, secret2, ciphertext->data, scratch);
+  ASSERT (alg->decap (sk, secret2, ciphertext->data, scratch));
 
+  mark_bytes_defined (alg->private_key_size, sk);
   mark_bytes_defined (sizeof(secret2), secret2);
 
   ASSERT (MEMEQ (secret->length, secret->data, secret2));
@@ -195,7 +208,7 @@ test_ml_kem_decap_seed (const struct ml_kem_alg *alg,
   key = xalloc (alg->private_key_size);
   scratch = xalloc (alg->generate_itch () * sizeof(uint16_t));
 
-  alg->generate (pub, key, seed->data, scratch);
+  ASSERT (alg->generate (pub, key, seed->data, scratch));
 
   free (scratch);
   test_ml_kem_decap (alg, key, ciphertext, secret);
@@ -234,16 +247,16 @@ test_ml_kem_pairwise (const struct ml_kem_alg *alg,
 
   scratch = xalloc (alg->generate_itch () * sizeof(uint16_t));
   random (random_ctx, sizeof (seed), seed);
-  alg->generate (pub, key, seed, scratch);
+  ASSERT (alg->generate (pub, key, seed, scratch));
   free (scratch);
 
   scratch = xalloc (alg->encap_itch () * sizeof(uint16_t));
-  alg->encap (pub, secret, ciphertext,
-	      random_ctx, random, scratch);
+  ASSERT (alg->encap (pub, secret, ciphertext,
+		     random_ctx, random, scratch));
   free (scratch);
 
   scratch = xalloc (alg->decap_itch () * sizeof(uint16_t));
-  alg->decap (key, secret2, ciphertext, scratch);
+  ASSERT (alg->decap (key, secret2, ciphertext, scratch));
   free (scratch);
 
   ASSERT (MEMEQ (ML_KEM_SESSION_KEY_SIZE, secret2, secret));
@@ -269,6 +282,87 @@ test_randomized (void)
       test_ml_kem_pairwise (&ml_kem_1024,
 			    &lfib, (nettle_random_func *) knuth_lfib_random);
     }
+}
+
+static int
+all_zero (const uint8_t *p, size_t size)
+{
+  size_t i;
+  for (i = 0; i < size; i++)
+    if (p[i])
+      return 0;
+  return 1;
+}
+
+static void
+test_ml_kem_adapter (const struct ml_kem_alg *alg)
+{
+  static const uint8_t seed[ML_KEM_SEED_SIZE] = { 0 };
+  uint8_t *pub = xalloc (alg->public_key_size);
+  uint8_t *key = xalloc (alg->private_key_size);
+  uint8_t *ciphertext = xalloc (alg->ciphertext_size);
+  uint8_t secret[ML_KEM_SESSION_KEY_SIZE];
+  uint8_t secret2[ML_KEM_SESSION_KEY_SIZE];
+  size_t gen_size = alg->generate_itch () * sizeof (uint16_t);
+  size_t enc_size = alg->encap_itch () * sizeof (uint16_t);
+  size_t dec_size = alg->decap_itch () * sizeof (uint16_t);
+  size_t workspace_size = gen_size > enc_size ? gen_size : enc_size;
+  uint8_t *storage;
+  size_t offset;
+  struct seed_rng rng = {
+    SHEX ("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"),
+    0
+  };
+
+  if (workspace_size < dec_size)
+    workspace_size = dec_size;
+  /* Cover every starting address modulo the 32-byte AVX2 alignment.
+     Guard each operation's own advertised workspace size. */
+  storage = xalloc (workspace_size + 33);
+  for (offset = 1; offset <= 32; offset++)
+    {
+      uint8_t *scratch = storage + offset;
+      scratch[-1] = scratch[gen_size] = 0x5a;
+      ASSERT (alg->generate (pub, key, seed, scratch));
+      ASSERT (scratch[-1] == 0x5a && scratch[gen_size] == 0x5a);
+
+      scratch[-1] = scratch[enc_size] = 0x5a;
+      rng.calls = 0;
+      ASSERT (alg->encap (pub, secret, ciphertext, &rng, random_from_seed,
+			 scratch));
+      ASSERT (rng.calls == 1);
+      ASSERT (scratch[-1] == 0x5a && scratch[enc_size] == 0x5a);
+
+      scratch[-1] = scratch[dec_size] = 0x5a;
+      ASSERT (alg->decap (key, secret2, ciphertext, scratch));
+      ASSERT (scratch[-1] == 0x5a && scratch[dec_size] == 0x5a);
+      ASSERT (MEMEQ (sizeof (secret), secret, secret2));
+    }
+
+  /* The first coefficient is encoded in the low 12 bits. All ones is
+     non-canonical, so encapsulation fails its modulus check. */
+  pub[0] = 0xff;
+  pub[1] |= 0x0f;
+  memset (secret, 0x5a, sizeof (secret));
+  memset (ciphertext, 0x5a, alg->ciphertext_size);
+  rng.calls = 0;
+  ASSERT (!alg->encap (pub, secret, ciphertext, &rng, random_from_seed,
+		      storage));
+  ASSERT (all_zero (secret, sizeof (secret)));
+  ASSERT (all_zero (ciphertext, alg->ciphertext_size));
+
+  /* The private key ends with H(public key) and the rejection secret.
+     Corrupt the stored hash to distinguish a bad key from a rejected
+     ciphertext, which the known-answer tests expect to succeed. */
+  key[alg->private_key_size - ML_KEM_SEED_SIZE] ^= 1;
+  memset (secret, 0x5a, sizeof (secret));
+  ASSERT (!alg->decap (key, secret, ciphertext, storage));
+  ASSERT (all_zero (secret, sizeof (secret)));
+
+  free (storage);
+  free (pub);
+  free (key);
+  free (ciphertext);
 }
 
 void
@@ -365,5 +459,7 @@ test_main (void)
 			  read_hex_file ("ml-kem-1024-decap-tc202.ct", ML_KEM_1024_CIPHERTEXT_SIZE),
 			  SHEX("075ce89e6e644f9ff21de40534e94a22753386f64878c554bb002775dd7a002e"));
 
+  test_ml_kem_adapter (&ml_kem_768);
+  test_ml_kem_adapter (&ml_kem_1024);
   test_randomized ();
 }
