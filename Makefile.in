@@ -631,7 +631,7 @@ top_distdir = $(distdir)
 
 # NOTE: We should handle both absolute and relative $destdir.
 
-distdir: $(DISTFILES)
+distdir: $(DISTFILES) mlkem-native/REVISION mlkem-native/import-files
 	rm -rf "$(distdir)"
 	mkdir "$(distdir)"
 	set -e; for f in $(DISTFILES) ; do \
@@ -639,6 +639,17 @@ distdir: $(DISTFILES)
 	  else cp "$(srcdir)/$$f" "$(distdir)" ; \
 	  fi ; \
 	done
+	$(MKDIR_P) "$(distdir)/mlkem-native"
+	cp "$(srcdir)/mlkem-native/REVISION" "$(srcdir)/mlkem-native/import-files" \
+	  "$(distdir)/mlkem-native"
+	set -e; while IFS= read -r f; do \
+	  case "$$f" in \
+	    mlkem-native/*) \
+	      $(MKDIR_P) "$(distdir)/$${f%/*}"; \
+	      cp "$(srcdir)/$$f" "$(distdir)/$$f" ;; \
+	    *) test -f "$(srcdir)/$$f" ;; \
+	  esac; \
+	done < "$(srcdir)/mlkem-native/import-files"
 	mkdir "$(distdir)/lib"
 	set -e; for f in $(gnulib_FILES) ; do \
 	  cp "$(srcdir)/$$f" "$(distdir)/lib" ; \
